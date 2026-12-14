@@ -120,8 +120,10 @@ export const ExportSheetModal: React.FC<Props> = ({
   const handleImport = async (file: File) => {
     try {
       const imported = parseTemplateFile(await file.text());
-      // чужой id не должен затереть существующий шаблон
-      const safe = custom.some((t) => t.id === imported.id) ? cloneTemplate(imported, imported.name) : imported;
+      // чужой id не должен затереть существующий (включая встроенный) шаблон
+      const safe = templates.some((t) => t.id === imported.id)
+        ? cloneTemplate(imported, imported.name)
+        : imported;
       handleSaveTemplate(safe);
     } catch (e) {
       setError(e instanceof Error ? `Импорт шаблона: ${e.message}` : 'Не удалось прочитать файл шаблона');

@@ -27,6 +27,7 @@ import { buildBezierPath, resolveWireEnds } from '../engine/wireGeometry';
  *  он не выполнится и не сломает XML/SVG/Word. */
 function esc(s: string): string {
   return s
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -312,13 +313,23 @@ function drawGateBody(
     s.push(`<circle cx="${rightX + 4.5}" cy="${midY}" r="4.2" fill="#ffffff" stroke="${STROKE}" stroke-width="1.6"/>`);
   }
   // короткая подпись внутри
-  const sym = node.type === 'BUFFER' ? 'BUF' : node.type === 'NOT' ? '1' : node.type.replace('NAND','&').replace('NOR','≥1').replace('XNOR','=').replace('AND','&').replace('OR','1').replace('XOR','=1');
+  const GATE_SYMBOLS: Record<string, string> = {
+    BUFFER: 'BUF',
+    NOT: '1',
+    AND: '&',
+    NAND: '&',
+    OR: '≥1',
+    NOR: '≥1',
+    XOR: '=1',
+    XNOR: '=',
+  };
+  const sym = GATE_SYMBOLS[node.type] ?? node.type;
   s.push(`<text x="${(leftX + rightX) / 2}" y="${midY + 4}" text-anchor="middle" font-family="Times New Roman, serif" font-size="11" fill="#111111">${esc(sym)}</text>`);
   return s.join('\n');
 }
 
 /** Пояснение под элементом в отчёте (например, «S = A⊕B⊕Cin»). */
-function subCaption(node: { type: string }): string {
+function subCaption(node: { type: string; properties?: { frequencyHz?: number } }): string {
   switch (node.type) {
     case 'HALF_ADDER': return 'S = A⊕B;  Cout = A·B';
     case 'FULL_ADDER': return 'S = A⊕B⊕Cin;  Cout = AB∨AC∨BC';
@@ -327,7 +338,7 @@ function subCaption(node: { type: string }): string {
     case 'D_FF': return 'запись по фронту CLK';
     case 'JK_FF': return 'J=K=1 — счётный режим';
     case 'SR_FF': return 'тактируемый уровнем CLK';
-    case 'CLOCK': return `f = ${node.type} (значение задаётся в инспекторе)`;
+    case 'CLOCK': return `f = ${node.properties?.frequencyHz ?? 1} Гц`;
     default: return '';
   }
 }

@@ -15,6 +15,7 @@ export const SHEET_FONT = "Times New Roman, serif";
 /** Экранирование для XML/SVG: метки и поля пользователя не ломают файл. */
 export function esc(s: string): string {
   return s
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -29,7 +30,9 @@ export function num(v: number): string {
 /** Подстановка {{ключ}}. fields = null — оставить токены как есть. */
 export function substituteFields(textValue: string, fields: ExportFields | null): string {
   if (!fields) return textValue;
-  return textValue.replace(/\{\{\s*([\w]+)\s*\}\}/g, (_m, key: string) => fields[key] ?? '');
+  return textValue.replace(/\{\{\s*([\w]+)\s*\}\}/g, (_m, key: string) =>
+    Object.prototype.hasOwnProperty.call(fields, key) ? fields[key] ?? '' : ''
+  );
 }
 
 /** Средняя ширина символа Times New Roman в долях кегля (с запасом). */

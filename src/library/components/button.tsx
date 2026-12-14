@@ -65,6 +65,9 @@ export const buttonDef: ComponentDefinition = {
           onPointerLeave={() => {
             if (isPressed) onButtonPress(node.id, false);
           }}
+          onPointerCancel={() => {
+            if (isPressed) onButtonPress(node.id, false);
+          }}
           title="Удерживайте для подачи логической 1"
         >
           <span className="momentary-cap" />

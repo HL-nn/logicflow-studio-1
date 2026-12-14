@@ -244,7 +244,6 @@ const D_FF_CORE_INPUTS: InternalInput[] = [
   { pinId: 'rst', nodeId: 'or_c', pin: 'in1' },
   { pinId: 'rst', nodeId: 'or_rst', pin: 'in1' },
   { pinId: 'rst', nodeId: 'not_rst', pin: 'in0' },
-  { pinId: 'rst', nodeId: 's_s', pin: 'in2' },
 ];
 
 /* --- D-ТРИГГЕР: Q принимает D на фронте C (0 → 1); RST — асинхронный сброс ---

@@ -56,9 +56,20 @@ import { remapWires } from './engine/wireGeometry';
 const MAX_HISTORY = 50;
 
 function makeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
   return `${prefix}_${Date.now().toString(36)}_${Math.random()
     .toString(36)
-    .slice(2, 6)}`;
+    .slice(2, 10)}`;
+}
+
+function buildIcMap(ics: ICDefinition[]): Record<string, ICDefinition> {
+  const map: Record<string, ICDefinition> = Object.create(null);
+  for (const ic of ics) {
+    map[ic.id] = ic;
+  }
+  return map;
 }
 
 /* Автоподписи: какие элементы считать «входами» (буквы A, B, C...)
@@ -104,10 +115,7 @@ export const App: React.FC = () => {
     return Array.from(map.values());
   });
 
-  const icMap = useMemo(
-    () => Object.fromEntries(customICs.map((ic) => [ic.id, ic])),
-    [customICs]
-  );
+  const icMap = useMemo(() => buildIcMap(customICs), [customICs]);
 
   // Initial simulation settle
   const initialSettled = useMemo(() => {
@@ -179,14 +187,29 @@ export const App: React.FC = () => {
   const clipboardRef = useRef<{ nodes: CircuitNode[]; wires: Wire[] } | null>(
     null
   );
+  const pasteCountRef = useRef(0);
   const prevPinsRef = useRef<Record<string, Record<string, boolean>> | undefined>(
     initialSettled.sim.pinValues
   );
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  const customICsRef = useRef(customICs);
+  customICsRef.current = customICs;
   const icMapRef = useRef(icMap);
   icMapRef.current = icMap;
   const lastClockFlipRef = useRef<Record<string, number>>({});
+  const stepClockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const workspaceSaveErrorRef = useRef(false);
+  const lastTextHistoryRef = useRef<{ nodeId: string; ts: number } | null>(null);
+
+  const clearStepClockTimer = useCallback(() => {
+    if (stepClockTimerRef.current !== null) {
+      clearTimeout(stepClockTimerRef.current);
+      stepClockTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearStepClockTimer, [clearStepClockTimer]);
 
   const showToastMessage = useCallback((msg: string) => {
     setToast(msg);
@@ -234,19 +257,26 @@ export const App: React.FC = () => {
     []
   );
 
-  // Persist active workspace & IC library to localStorage
+  // Persist active workspace & IC library to localStorage (debounced to avoid jank on clock ticks & drags)
   useEffect(() => {
-    try {
-      saveActiveWorkspace({
-        id: projectId,
-        name: projectName,
-        updatedAt: new Date().toISOString(),
-        graph,
-        customICs,
-      });
-    } catch {
-      showToastMessage('Не удалось сохранить рабочую область в браузере');
-    }
+    const timer = setTimeout(() => {
+      try {
+        saveActiveWorkspace({
+          id: projectId,
+          name: projectName,
+          updatedAt: new Date().toISOString(),
+          graph,
+          customICs,
+        });
+        workspaceSaveErrorRef.current = false;
+      } catch {
+        if (!workspaceSaveErrorRef.current) {
+          workspaceSaveErrorRef.current = true;
+          showToastMessage('Не удалось сохранить рабочую область в браузере');
+        }
+      }
+    }, 400);
+    return () => clearTimeout(timer);
   }, [customICs, graph, projectId, projectName, showToastMessage]);
 
   useEffect(() => {
@@ -262,6 +292,7 @@ export const App: React.FC = () => {
   // сейчас это Clock, но новый автотактируемый элемент заработает сам.
   useEffect(() => {
     if (!clockRunning) return;
+    clearStepClockTimer();
     const timer = setInterval(() => {
       const current = graphRef.current;
       const clocks = current.nodes.filter((n) => isTickableType(n.type));
@@ -294,9 +325,10 @@ export const App: React.FC = () => {
     }, 40);
 
     return () => clearInterval(timer);
-  }, [clockRunning, evaluateAndCommit]);
+  }, [clearStepClockTimer, clockRunning, evaluateAndCommit]);
 
   const handleStepClock = useCallback(() => {
+    clearStepClockTimer();
     setClockRunning(false);
     const current = graphRef.current;
     const hasClocks = current.nodes.some((n) => isTickableType(n.type));
@@ -312,16 +344,18 @@ export const App: React.FC = () => {
     evaluateAndCommit({ nodes: highNodes, wires: current.wires });
 
     // Falling edge after 150ms visual flash
-    setTimeout(() => {
+    stepClockTimerRef.current = setTimeout(() => {
+      stepClockTimerRef.current = null;
       const latest = graphRef.current;
       const lowNodes = latest.nodes.map((n) =>
         isTickableType(n.type) ? { ...n, state: { ...n.state, value: false } } : n
       );
       evaluateAndCommit({ nodes: lowNodes, wires: latest.wires });
     }, 150);
-  }, [evaluateAndCommit, showToastMessage]);
+  }, [clearStepClockTimer, evaluateAndCommit, showToastMessage]);
 
   const handleResetState = useCallback(() => {
+    clearStepClockTimer();
     const resetNodes = graphRef.current.nodes.map((n) => ({
       ...n,
       state: { value: false, prevClk: false, invalid: false },
@@ -332,13 +366,13 @@ export const App: React.FC = () => {
       { coldStart: true }
     );
     showToastMessage('Состояния триггеров и входов сброшены в 0');
-  }, [evaluateAndCommit, showToastMessage]);
+  }, [clearStepClockTimer, evaluateAndCommit, showToastMessage]);
 
   const handleUndo = useCallback(() => {
     if (past.length === 0) return;
     const previous = past[past.length - 1];
     setPast((p) => p.slice(0, -1));
-    setFuture((f) => [graphRef.current, ...f]);
+    setFuture((f) => [graphRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
     prevPinsRef.current = undefined;
     const sim = simulateCircuit(previous, icMapRef.current);
     prevPinsRef.current = sim.pinValues;
@@ -347,13 +381,18 @@ export const App: React.FC = () => {
       wires: previous.wires,
     });
     setSimulation(sim);
+    const validNodeIds = new Set(previous.nodes.map((n) => n.id));
+    setSelectedNodeIds((prev) => new Set([...prev].filter((id) => validNodeIds.has(id))));
+    setSelectedWireId((prev) =>
+      prev && previous.wires.some((w) => w.id === prev) ? prev : null
+    );
   }, [past]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
     const next = future[0];
     setFuture((f) => f.slice(1));
-    setPast((p) => [...p, graphRef.current]);
+    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), graphRef.current]);
     prevPinsRef.current = undefined;
     const sim = simulateCircuit(next, icMapRef.current);
     prevPinsRef.current = sim.pinValues;
@@ -362,6 +401,11 @@ export const App: React.FC = () => {
       wires: next.wires,
     });
     setSimulation(sim);
+    const validNodeIds = new Set(next.nodes.map((n) => n.id));
+    setSelectedNodeIds((prev) => new Set([...prev].filter((id) => validNodeIds.has(id))));
+    setSelectedWireId((prev) =>
+      prev && next.wires.some((w) => w.id === prev) ? prev : null
+    );
   }, [future]);
 
   const createNodeInstance = useCallback(
@@ -605,19 +649,46 @@ export const App: React.FC = () => {
         });
       }
 
+      const isTextOnlyPatch =
+        Object.keys(patch).length > 0 &&
+        Object.keys(patch).every((k) => k === 'label' || k === 'noteText');
+      const now = Date.now();
+      let recordHistory = true;
+      if (isTextOnlyPatch) {
+        const last = lastTextHistoryRef.current;
+        if (last && last.nodeId === nodeId && now - last.ts < 1500) {
+          recordHistory = false;
+        }
+        lastTextHistoryRef.current = { nodeId, ts: now };
+      } else {
+        lastTextHistoryRef.current = null;
+      }
+
       evaluateAndCommit(
         { nodes: updatedNodes, wires: updatedWires },
-        { recordHistory: true }
+        { recordHistory }
       );
     },
     [evaluateAndCommit]
   );
 
+  const anyModalOpen =
+    showTruthModal ||
+    showHelpModal ||
+    showExportSheet ||
+    showCreateICModal ||
+    Boolean(internalViewNodeId) ||
+    showProjectsModal;
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (anyModalOpen) return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) {
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -645,6 +716,7 @@ export const App: React.FC = () => {
             selectedNodeIds.has(w.fromNodeId) && selectedNodeIds.has(w.toNodeId)
         );
         clipboardRef.current = JSON.parse(JSON.stringify({ nodes, wires }));
+        pasteCountRef.current = 0;
         showToastMessage(`Скопировано элементов: ${nodes.length}`);
         return;
       }
@@ -652,12 +724,20 @@ export const App: React.FC = () => {
         const clip = clipboardRef.current;
         if (!clip || clip.nodes.length === 0) return;
         e.preventDefault();
+        pasteCountRef.current += 1;
+        const offset = 30 * pasteCountRef.current;
         const remap = new Map<string, string>();
         const pastedNodes: CircuitNode[] = clip.nodes.map((n) => {
           const id = makeId('node');
           remap.set(n.id, id);
           // вставленные вентили развёрнутого элемента — отдельная схема, не часть группы
-          return { ...JSON.parse(JSON.stringify(n)), id, x: n.x + 30, y: n.y + 30, expandGroup: undefined };
+          return {
+            ...JSON.parse(JSON.stringify(n)),
+            id,
+            x: n.x + offset,
+            y: n.y + offset,
+            expandGroup: undefined,
+          };
         });
         const pastedWires: Wire[] = remapWires(clip.wires, remap, () => makeId('wire'));
         evaluateAndCommit(
@@ -668,6 +748,7 @@ export const App: React.FC = () => {
           { recordHistory: true }
         );
         setSelectedNodeIds(new Set(pastedNodes.map((n) => n.id)));
+        setSelectedWireId(null);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -679,6 +760,7 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    anyModalOpen,
     evaluateAndCommit,
     handleDeleteSelection,
     handleDuplicateSelection,
@@ -690,14 +772,14 @@ export const App: React.FC = () => {
 
   const loadFullProjectIntoStudio = useCallback(
     (proj: SavedProject, toastText?: string) => {
+      clearStepClockTimer();
       if (proj.customICs?.length) {
-        setCustomICs((prev) => {
-          const merged = new Map(prev.map((ic) => [ic.id, ic]));
-          for (const ic of proj.customICs) merged.set(ic.id, ic);
-          const arr = Array.from(merged.values());
-          icMapRef.current = Object.fromEntries(arr.map((i) => [i.id, i]));
-          return arr;
-        });
+        const merged = new Map(customICsRef.current.map((ic) => [ic.id, ic]));
+        for (const ic of proj.customICs) merged.set(ic.id, ic);
+        const arr = Array.from(merged.values());
+        customICsRef.current = arr;
+        icMapRef.current = buildIcMap(arr);
+        setCustomICs(arr);
       }
       setProjectId(proj.id);
       setProjectName(proj.name);
@@ -711,7 +793,7 @@ export const App: React.FC = () => {
       evaluateAndCommit(cloneGraph, { coldStart: true });
       if (toastText) showToastMessage(toastText);
     },
-    [evaluateAndCommit, showToastMessage]
+    [clearStepClockTimer, evaluateAndCommit, showToastMessage]
   );
 
   const handleLoadPreset = (preset: DemoPreset) => {
@@ -730,7 +812,9 @@ export const App: React.FC = () => {
 
   const handleInspectIC = useCallback(
     (icId: string) => {
-      const def = icMapRef.current[icId];
+      const def = Object.prototype.hasOwnProperty.call(icMapRef.current, icId)
+        ? icMapRef.current[icId]
+        : undefined;
       if (!def) return;
       loadFullProjectIntoStudio(
         {
@@ -757,11 +841,12 @@ export const App: React.FC = () => {
     const scheme = target ? getInternalScheme(target.type) : undefined;
     if (target && scheme) {
       const nextGraph = replaceNodeWithExpandedGroup(current, target, scheme, makeId);
-      // Состояние элемента (например, Q триггера) переходит к вентилям
+      // Состояние элемента (например, Q триггера) переходит только к его новым вентилям
       const seedPins = seedPinsForExpandedGroup(
         nextGraph,
         scheme,
-        prevPinsRef.current?.[target.id] ?? {}
+        prevPinsRef.current?.[target.id] ?? {},
+        target.id
       );
       evaluateAndCommit(nextGraph, { recordHistory: true, seedPins });
       // Новые вентили — те, кого не было в старом графе: выделяем их
@@ -947,7 +1032,11 @@ export const App: React.FC = () => {
                 onAddComponent={handleAddComponentFromPalette}
                 onOpenCreateIC={() => setShowCreateICModal(true)}
                 onDeleteCustomIC={(icId) => {
-                  setCustomICs((prev) => prev.filter((ic) => ic.id !== icId));
+                  const nextICs = customICsRef.current.filter((ic) => ic.id !== icId);
+                  customICsRef.current = nextICs;
+                  icMapRef.current = buildIcMap(nextICs);
+                  setCustomICs(nextICs);
+                  evaluateAndCommit(graphRef.current, { coldStart: true });
                   showToastMessage('Микросхема удалена из библиотеки');
                 }}
                 onLoadICIntoEditor={(ic) => handleInspectIC(ic.id)}

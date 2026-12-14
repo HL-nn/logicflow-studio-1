@@ -170,7 +170,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   if (selectedNodes.length === 1) {
     const node: CircuitNode = selectedNodes[0];
     const meta = getDefinition(node.type);
-    const icDef = node.type === 'CUSTOM_IC' && node.icId ? icMap[node.icId] : undefined;
+    const icDef =
+      node.type === 'CUSTOM_IC' &&
+      node.icId &&
+      Object.prototype.hasOwnProperty.call(icMap, node.icId)
+        ? icMap[node.icId]
+        : undefined;
     const geom = getNodeGeometry(node, icMap);
     const pinValues = simulation.pinValues[node.id] ?? {};
 
@@ -342,7 +347,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <Network size={14} /> Показать внутреннюю схему (развернуть)
               </button>
             )}
-            {node.type === 'CUSTOM_IC' && node.icId && (
+            {node.type === 'CUSTOM_IC' && icDef && node.icId && (
               <button
                 type="button"
                 className="btn-secondary full-w"

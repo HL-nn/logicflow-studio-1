@@ -73,9 +73,9 @@ export function buildZip(
     // Локальный заголовок файла (Local File Header, сигнатура PK\x03\x04)
     push(u32(0x04034b50));
     push(u16(20)); // версия
-    push(u16(0)); // флаги
+    push(u16(0x0800)); // флаги: бит 11 — UTF-8 имена файлов
     push(u16(0)); // метод: STORE
-    push(u16(0)); push(u16(0)); // время/дата (не важны для Word)
+    push(u16(0)); push(u16(0x0021)); // время 00:00:00, валидная MS-DOS дата 1980-01-01
     push(u32(crc));
     push(u32(data.length));
     push(u32(data.length));
@@ -95,10 +95,10 @@ export function buildZip(
     push(u32(0x02014b50)); // сигнатура центрального заголовка
     push(u16(20)); // версия создателя
     push(u16(20)); // версия для чтения
-    push(u16(0)); // флаги
+    push(u16(0x0800)); // флаги: бит 11 — UTF-8 имена файлов
     push(u16(0)); // метод: STORE
     push(u16(0)); // время
-    push(u16(0)); // дата
+    push(u16(0x0021)); // валидная MS-DOS дата 1980-01-01
     push(u32(e.crc));
     push(u32(e.data.length));
     push(u32(e.data.length));

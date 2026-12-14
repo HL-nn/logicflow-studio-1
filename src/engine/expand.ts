@@ -86,14 +86,27 @@ export function replaceNodeWithExpandedGroup(
   const keptIds = new Set<string>();
 
   for (const wire of graph.wires) {
+    // Сначала переподключаем начало провода, если он выходит из разворачиваемого элемента
+    // (это также корректно обрабатывает петли обратной связи target -> target).
+    let baseWire: Wire = { ...wire };
+    if (baseWire.fromNodeId === target.id) {
+      const source = scheme.outputs.find((o) => o.pinId === baseWire.fromPinId);
+      if (!source) continue; // на эту ножку ничего не заходит — провод не нужен
+      baseWire = {
+        ...baseWire,
+        fromNodeId: gateNodeId.get(source.nodeId)!,
+        fromPinId: source.pin,
+      };
+    }
+
     // Вход элемента: сигнал уходит на каждый вентиль, куда идёт эта ножка
-    if (wire.toNodeId === target.id) {
-      const targets = scheme.inputs.filter((inp) => inp.pinId === wire.toPinId);
+    if (baseWire.toNodeId === target.id) {
+      const targets = scheme.inputs.filter((inp) => inp.pinId === baseWire.toPinId);
       targets.forEach((inp, index) => {
         // первый провод сохраняет свой id (выделение/состояние), остальные — новые
         const rewired: Wire = {
-          ...wire,
-          id: index === 0 ? wire.id : idFactory('wire'),
+          ...baseWire,
+          id: index === 0 ? baseWire.id : idFactory('wire'),
           toNodeId: gateNodeId.get(inp.nodeId)!,
           toPinId: inp.pin,
         };
@@ -102,20 +115,9 @@ export function replaceNodeWithExpandedGroup(
       });
       continue;
     }
-    // Выход элемента: сигнал снимается с нужного вентиля
-    if (wire.fromNodeId === target.id) {
-      const source = scheme.outputs.find((o) => o.pinId === wire.fromPinId);
-      if (!source) continue; // на эту ножку ничего не заходит — провод не нужен
-      keptWires.push({
-        ...wire,
-        fromNodeId: gateNodeId.get(source.nodeId)!,
-        fromPinId: source.pin,
-      });
-      keptIds.add(wire.id);
-      continue;
-    }
-    keptWires.push({ ...wire });
-    keptIds.add(wire.id);
+
+    keptWires.push(baseWire);
+    keptIds.add(baseWire.id);
   }
 
   // Отводы, чей родительский провод исчез, становятся обычными проводами
@@ -138,11 +140,13 @@ export function replaceNodeWithExpandedGroup(
 export function seedPinsForExpandedGroup(
   graph: CircuitGraph,
   scheme: InternalScheme,
-  elementPins: Record<string, boolean>
+  elementPins: Record<string, boolean>,
+  originNodeId?: string
 ): Record<string, Record<string, boolean>> {
   const { gatePins } = simulateInternalScheme(scheme, elementPins, elementPins);
   const seeds: Record<string, Record<string, boolean>> = {};
   for (const node of graph.nodes) {
+    if (originNodeId && node.expandGroup?.origin.id !== originNodeId) continue;
     const gateId = node.expandGroup?.gateId;
     if (gateId && gatePins[gateId]) seeds[node.id] = gatePins[gateId];
   }
@@ -187,13 +191,27 @@ export function collapseExpandedGroup(graph: CircuitGraph, nodeId: string): Circ
   // canvasNodeId -> ножка элемента
   const outputPinOfGate = new Map<string, string>();
   for (const inp of scheme.inputs) {
-    const canvasId = canvasIdOfGate.get(inp.nodeId)!;
+    const canvasId = canvasIdOfGate.get(inp.nodeId);
+    if (!canvasId) continue;
     if (!inputPinOfGate.has(canvasId)) inputPinOfGate.set(canvasId, new Map());
     inputPinOfGate.get(canvasId)!.set(inp.pin, inp.pinId);
   }
   for (const out of scheme.outputs) {
-    outputPinOfGate.set(canvasIdOfGate.get(out.nodeId)!, out.pinId);
+    const canvasId = canvasIdOfGate.get(out.nodeId);
+    if (!canvasId) continue;
+    outputPinOfGate.set(canvasId, out.pinId);
   }
+
+  // Набор внутренних проводов схемы, чтобы отличать их от пользовательских петель обратной связи
+  const internalWireKeys = new Set(
+    scheme.wires
+      .map((w) => {
+        const fromId = canvasIdOfGate.get(w.from);
+        const toId = canvasIdOfGate.get(w.to);
+        return fromId && toId ? `${fromId}:${w.fromPin}->${toId}:${w.toPin}` : null;
+      })
+      .filter((k): k is string => k !== null)
+  );
 
   const restNodes = graph.nodes.filter((n) => !groupId.has(n.id));
   const keptWires: Wire[] = [];
@@ -205,7 +223,24 @@ export function collapseExpandedGroup(graph: CircuitGraph, nodeId: string): Circ
   for (const wire of graph.wires) {
     const fromInside = groupId.has(wire.fromNodeId);
     const toInside = groupId.has(wire.toNodeId);
-    if (fromInside && toInside) continue; // внутренний провод группы
+    if (fromInside && toInside) {
+      const key = `${wire.fromNodeId}:${wire.fromPinId}->${wire.toNodeId}:${wire.toPinId}`;
+      if (internalWireKeys.has(key)) continue; // внутренний провод группы
+      // Внешняя петля обратной связи (выход группы -> вход той же группы)
+      const outPin = outputPinOfGate.get(wire.fromNodeId);
+      const inPin = inputPinOfGate.get(wire.toNodeId)?.get(wire.toPinId);
+      if (!outPin || wire.fromPinId !== 'out' || !inPin || connectedInputs.has(inPin)) continue;
+      connectedInputs.add(inPin);
+      keptWires.push({
+        ...wire,
+        fromNodeId: origin.id,
+        fromPinId: outPin,
+        toNodeId: origin.id,
+        toPinId: inPin,
+      });
+      keptIds.add(wire.id);
+      continue;
+    }
 
     if (toInside) {
       // Внешний провод приходит на вход группы → возвращаем на ножку элемента

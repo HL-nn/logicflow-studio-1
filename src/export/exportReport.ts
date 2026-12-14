@@ -105,9 +105,9 @@ export async function exportWordReport(
   const pngBlob = await svgToPngBlob(svg, 2);
   const pngBase64 = await blobToBase64(pngBlob);
 
-  // Размеры чертежа — из атрибутов SVG (для пропорций картинки)
-  const wMatch = svg.match(/width="(\d+)"/);
-  const hMatch = svg.match(/height="(\d+)"/);
+  // Размеры чертежа — из атрибутов корневого <svg> (для пропорций картинки)
+  const wMatch = svg.match(/<svg[^>]*?\swidth="([\d.]+)"/);
+  const hMatch = svg.match(/<svg[^>]*?\sheight="([\d.]+)"/);
   const widthPx = wMatch ? Number(wMatch[1]) : 800;
   const heightPx = hMatch ? Number(hMatch[1]) : 600;
 

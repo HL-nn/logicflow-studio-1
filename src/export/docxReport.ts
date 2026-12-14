@@ -28,6 +28,7 @@ import { buildZip } from './zip';
 /** Экранирование текста для XML. */
 function x(s: string): string {
   return s
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -251,8 +252,15 @@ function helpTable(columns: string[], rows: string[][]): string {
  *  1 см = 360000 EMU; чертёж растягиваем на 16 см ширины, высота —
  *  по пропорции исходного SVG (чертёж не искажается). */
 function image(relId: string, pxW: number, pxH: number): string {
-  const widthEmu = 16 * 360000; // 16 см
-  const heightEmu = Math.round((pxH / Math.max(pxW, 1)) * widthEmu);
+  const maxWidthEmu = 16 * 360000; // 16 см
+  const maxHeightEmu = 22 * 360000; // помещается на лист A4 с полями и подписью
+  let widthEmu = maxWidthEmu;
+  let heightEmu = Math.round((Math.max(pxH, 1) / Math.max(pxW, 1)) * widthEmu);
+  if (heightEmu > maxHeightEmu) {
+    const k = maxHeightEmu / heightEmu;
+    heightEmu = maxHeightEmu;
+    widthEmu = Math.max(1, Math.round(widthEmu * k));
+  }
   return (
     `<w:p><w:pPr><w:keepNext/><w:jc w:val="center"/></w:pPr>` +
     `<w:r><w:drawing>` +

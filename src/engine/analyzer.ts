@@ -605,7 +605,7 @@ export function analyzeCircuit(
   if (inputs.length > 8) {
     return {
       canBuildTable: false,
-      reason: `Схема содержит ${inputs.length} входов (${1 << inputs.length} комбинаций). Автоматическая генерация таблицы истинности ограничена 8 входами (256 строк).`,
+      reason: `Схема содержит ${inputs.length} входов (${2 ** inputs.length} комбинаций). Автоматическая генерация таблицы истинности ограничена 8 входами (256 строк).`,
       hasSequentialElements,
       inputs,
       outputs,

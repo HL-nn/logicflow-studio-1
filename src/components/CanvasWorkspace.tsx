@@ -113,18 +113,22 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     moved: boolean;
   } | null>(null);
 
-  // Spacebar temporary pan
+  // Spacebar temporary pan, V select shortcut, Escape cancel, window blur cleanup
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.code === 'Space' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
+      const isEditing =
+        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(active?.isContentEditable);
+      if (e.code === 'Space' && !isEditing) {
         setSpacePressed(true);
+      }
+      if (!isEditing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'v') {
+        setToolMode('select');
       }
       if (e.key === 'Escape') {
         setWireDraft(null);
+        setHoveredPinKey(null);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -132,11 +136,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         setSpacePressed(false);
       }
     };
+    const onBlur = () => {
+      setSpacePressed(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 
@@ -251,12 +260,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     [pinPos, wiresById]
   );
 
-  // Wheel zoom centered at mouse cursor
-  const handleWheel = useCallback(
-    (e: React.WheelEvent) => {
+  // Wheel zoom centered at mouse cursor (native non-passive listener so preventDefault works cleanly)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
+      const rect = el.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
 
@@ -270,9 +280,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           y: mouseY - (mouseY - prev.y) * scaleChange,
         };
       });
-    },
-    []
-  );
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if (wireDraft) {
@@ -351,7 +362,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         startClientY: e.clientY,
         startViewport: { ...viewport },
         initialNodePositions,
-        beforeGraph: JSON.parse(JSON.stringify(graph)),
+        beforeGraph: graph,
         moved: false,
       };
     },
@@ -433,6 +444,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         );
         if (snapTarget) {
           setHoveredPinKey(`${snapTarget.nodeId}:${snapTarget.pin.id}`);
+        } else {
+          setHoveredPinKey(null);
         }
         return;
       }
@@ -486,10 +499,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     ]
   );
 
-  const handlePointerUp = useCallback(
-    (e: React.PointerEvent) => {
+  const finishPointerInteraction = useCallback(
+    (clientX: number, clientY: number, shiftKey: boolean) => {
       if (wireDraft) {
-        const world = clientToWorld(e.clientX, e.clientY);
+        const world = clientToWorld(clientX, clientY);
         const snapTarget = findNearestCompatiblePin(world.x, world.y, wireDraft);
         if (snapTarget) {
           completeWireConnection(
@@ -502,11 +515,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             wireDraft.tap
           );
           setWireDraft(null);
+          setHoveredPinKey(null);
         } else if (
           Math.hypot(world.x - wireDraft.startX, world.y - wireDraft.startY) > 14
         ) {
           // Released in empty space after dragging — cancel draft
           setWireDraft(null);
+          setHoveredPinKey(null);
         }
       }
 
@@ -524,7 +539,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         const maxY = Math.max(selectionBox.startY, selectionBox.curY);
 
         if (maxX - minX > 6 || maxY - minY > 6) {
-          const enclosed = new Set<string>(e.shiftKey ? selectedNodeIds : []);
+          const enclosed = new Set<string>(shiftKey ? selectedNodeIds : []);
           for (const node of graph.nodes) {
             const geom = getNodeGeometry(node, icMap);
             const nx2 = node.x + geom.width;
@@ -553,6 +568,36 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       wireDraft,
     ]
   );
+
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent) => {
+      finishPointerInteraction(e.clientX, e.clientY, e.shiftKey);
+    },
+    [finishPointerInteraction]
+  );
+
+  // Release stuck drag/pan/marquee/wireDraft if pointer is released outside canvas
+  useEffect(() => {
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (!dragStateRef.current && !wireDraft) return;
+      finishPointerInteraction(e.clientX, e.clientY, e.shiftKey);
+    };
+    const onWindowPointerCancel = () => {
+      if (dragStateRef.current?.kind === 'nodes' && dragStateRef.current.moved) {
+        onMoveNodesCommit(dragStateRef.current.beforeGraph);
+      }
+      dragStateRef.current = null;
+      setSelectionBox(null);
+      setWireDraft(null);
+      setHoveredPinKey(null);
+    };
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    return () => {
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+    };
+  }, [finishPointerInteraction, onMoveNodesCommit, wireDraft]);
 
   const handleFitView = () => {
     if (graph.nodes.length === 0) {
@@ -609,7 +654,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         backgroundSize: `${gridStep}px ${gridStep}px`,
         backgroundPosition: `${viewport.x}px ${viewport.y}px`,
       }}
-      onWheel={handleWheel}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handlePointerMove}

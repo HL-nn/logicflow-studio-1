@@ -74,7 +74,8 @@ export function simulateCircuit(
   icMap: Record<string, ICDefinition> = {},
   prevPinValues?: Record<string, Record<string, boolean>>,
   maxIterations = 64,
-  depth = 0
+  depth = 0,
+  forceColdStart?: boolean
 ): SimulationResult {
   const nodeStates: Record<string, NodeRuntimeState> = {};
   const pinValues: Record<string, Record<string, boolean>> = {};
@@ -99,9 +100,10 @@ export function simulateCircuit(
     }
   }
 
-  const isColdStart = !prevPinValues;
+  const isColdStart = forceColdStart ?? !prevPinValues;
   let wireValues: Record<string, boolean> = {};
   let oscillating = false;
+  let subOscillating = false;
   const recentChangedWires = new Set<string>();
 
   /*
@@ -114,12 +116,16 @@ export function simulateCircuit(
     icMap,
     depth,
     isColdStart,
-    simulateSubgraph: (graph, prevPins, subDepth) =>
-      simulateCircuit(graph, icMap, prevPins, 32, subDepth),
+    simulateSubgraph: (subGraph, prevPins, subDepth, subColdStart) =>
+      simulateCircuit(subGraph, icMap, prevPins, 32, subDepth, subColdStart),
+    reportOscillation: () => {
+      subOscillating = true;
+    },
   };
 
   for (let iter = 0; iter < maxIterations; iter++) {
     wireValues = {};
+    subOscillating = false;
 
     const nodeInputs: Record<string, Record<string, boolean>> = {};
     for (const node of graph.nodes) {
@@ -177,12 +183,14 @@ export function simulateCircuit(
     wireValues[wire.id] = Boolean(pinValues[wire.fromNodeId]?.[wire.fromPinId]);
   }
 
+  const finalOscillating = oscillating || subOscillating;
+
   return {
     pinValues,
     wireValues,
     nodeStates,
-    oscillating,
-    oscillatingWires: oscillating ? recentChangedWires : new Set<string>(),
+    oscillating: finalOscillating,
+    oscillatingWires: finalOscillating ? recentChangedWires : new Set<string>(),
   };
 }
 

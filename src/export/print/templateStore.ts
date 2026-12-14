@@ -129,23 +129,39 @@ export const DEFAULT_PREFS: ExportPrefs = {
   fields: {},
 };
 
+function cloneDefaultPrefs(): ExportPrefs {
+  return { ...DEFAULT_PREFS, fields: {} };
+}
+
 export function loadExportPrefs(storage: StorageLike | null = defaultStorage()): ExportPrefs {
-  if (!storage) return DEFAULT_PREFS;
+  if (!storage) return cloneDefaultPrefs();
   try {
     const raw = storage.getItem(PREFS_KEY);
-    if (!raw) return DEFAULT_PREFS;
+    if (!raw) return cloneDefaultPrefs();
     const p = JSON.parse(raw) as Partial<ExportPrefs>;
+    const cleanFields: Partial<ExportFields> = {};
+    if (p.fields && typeof p.fields === 'object' && !Array.isArray(p.fields)) {
+      for (const [k, v] of Object.entries(p.fields)) {
+        if (typeof v === 'string') cleanFields[k] = v;
+      }
+    }
     return {
       templateId: typeof p.templateId === 'string' ? p.templateId : DEFAULT_PREFS.templateId,
       format: (['png', 'jpeg', 'webp', 'vsdx', 'svg'] as const).includes(p.format as SheetFormat)
         ? (p.format as SheetFormat) : DEFAULT_PREFS.format,
-      dpi: typeof p.dpi === 'number' ? p.dpi : DEFAULT_PREFS.dpi,
-      quality: typeof p.quality === 'number' ? Math.min(1, Math.max(0.3, p.quality)) : DEFAULT_PREFS.quality,
+      dpi:
+        typeof p.dpi === 'number' && Number.isFinite(p.dpi) && p.dpi >= 36 && p.dpi <= 1200
+          ? p.dpi
+          : DEFAULT_PREFS.dpi,
+      quality:
+        typeof p.quality === 'number' && Number.isFinite(p.quality)
+          ? Math.min(1, Math.max(0.3, p.quality))
+          : DEFAULT_PREFS.quality,
       autoLayout: p.autoLayout === true,
-      fields: p.fields && typeof p.fields === 'object' ? p.fields : {},
+      fields: cleanFields,
     };
   } catch {
-    return DEFAULT_PREFS;
+    return cloneDefaultPrefs();
   }
 }
 

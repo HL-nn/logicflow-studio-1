@@ -64,7 +64,9 @@ export interface SheetBuild {
 
 /** Содержимое <svg>...</svg> без внешнего тега. */
 function innerSvg(svg: string): string {
-  const open = svg.indexOf('>', svg.indexOf('<svg'));
+  const svgStart = svg.indexOf('<svg');
+  if (svgStart < 0) return '';
+  const open = svg.indexOf('>', svgStart);
   const close = svg.lastIndexOf('</svg>');
   return open >= 0 && close > open ? svg.slice(open + 1, close) : '';
 }

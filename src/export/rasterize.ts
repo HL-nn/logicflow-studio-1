@@ -15,9 +15,9 @@
 
 /** Растеризация SVG-строки в PNG-файл (разрешение 2x). */
 export async function svgToPngBlob(svgText: string, scale = 2): Promise<Blob> {
-  // Ширина/высота нужны, чтобы задать размер canvas
-  const widthMatch = svgText.match(/width="(\d+)"/);
-  const heightMatch = svgText.match(/height="(\d+)"/);
+  // Ширина/высота нужны, чтобы задать размер canvas (берём именно с корневого <svg>)
+  const widthMatch = svgText.match(/<svg[^>]*?\swidth="([\d.]+)"/);
+  const heightMatch = svgText.match(/<svg[^>]*?\sheight="([\d.]+)"/);
   const width = widthMatch ? Number(widthMatch[1]) : 800;
   const height = heightMatch ? Number(heightMatch[1]) : 600;
 
@@ -31,9 +31,18 @@ export async function svgToPngBlob(svgText: string, scale = 2): Promise<Blob> {
     img.src = url;
   });
 
+  const MAX_SIDE_PX = 8192;
+  let targetW = Math.max(1, Math.round(width * scale));
+  let targetH = Math.max(1, Math.round(height * scale));
+  if (Math.max(targetW, targetH) > MAX_SIDE_PX) {
+    const k = MAX_SIDE_PX / Math.max(targetW, targetH);
+    targetW = Math.max(1, Math.round(targetW * k));
+    targetH = Math.max(1, Math.round(targetH * k));
+  }
+
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.width = targetW;
+  canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D недоступен');
   ctx.fillStyle = '#ffffff';

@@ -55,8 +55,11 @@ export interface EvaluateContext {
   simulateSubgraph: (
     graph: CircuitGraph,
     prevPinOutputs?: Record<string, Record<string, boolean>>,
-    depth?: number
+    depth?: number,
+    forceColdStart?: boolean
   ) => SimulationResult;
+  /** Сигнал движку о том, что внутренняя схема (CUSTOM_IC) осциллирует. */
+  reportOscillation?: () => void;
 }
 
 /**

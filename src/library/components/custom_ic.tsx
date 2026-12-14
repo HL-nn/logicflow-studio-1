@@ -12,26 +12,37 @@
  *  внутреннюю схему». Движок передаёт для этого функцию ctx.simulateSubgraph.
  * ============================================================================
  */
+import type { CSSProperties } from 'react';
 import { ICDefinition, ICPinMap, PinDef } from '../../types/circuit';
 import { ComponentDefinition } from '../types';
 
 /** Максимальная глубина вложенности микросхем (IC внутри IC внутри IC...). */
 const MAX_IC_DEPTH = 8;
 
-/* Раскладка входов/выходов IC-корпуса по высоте, с равными промежутками. */
+/** Высота шапки корпуса микросхемы (пины всегда раскладываются ниже неё). */
+const IC_HEADER_HEIGHT = 26;
+
+/* Раскладка входов/выходов IC-корпуса по высоте тела под шапкой, с равными отступами. */
 function buildICGeometry(def?: ICDefinition) {
   if (!def) {
-    return { width: 132, height: 64, pins: [] as PinDef[] };
+    return { width: 132, height: 74, pins: [] as PinDef[] };
   }
   const maxSides = Math.max(def.inputs.length, def.outputs.length, 1);
-  const height = Math.max(64, maxSides * 24 + 28);
-  const width = 140;
+  const bodyHeight = Math.max(48, maxSides * 24 + 16);
+  const height = IC_HEADER_HEIGHT + bodyHeight;
+
+  const maxLeft = Math.max(0, ...def.inputs.map((i) => i.label.length));
+  const maxRight = Math.max(0, ...def.outputs.map((o) => o.label.length));
+  const width = Math.max(132, Math.min(200, (maxLeft + maxRight) * 7 + 58));
+
+  const bodyTop = IC_HEADER_HEIGHT + 6;
+  const bodyUsable = height - bodyTop - 6;
   const pins: PinDef[] = [];
 
   const place = (maps: ICPinMap[], direction: 'input' | 'output') => {
+    const spacing = bodyUsable / Math.max(maps.length, 1);
     maps.forEach((m, idx) => {
-      const spacing = (height - 28) / Math.max(maps.length, 1);
-      const y = Math.round(14 + spacing * idx + spacing / 2);
+      const y = Math.round(bodyTop + spacing * idx + spacing / 2);
       pins.push({
         id: m.pinId,
         label: m.label,
@@ -71,11 +82,19 @@ export const customIcDef: ComponentDefinition = {
   },
 
   /* 2. ГЕОМЕТРИЯ: зависит от определения конкретной IC (сколько пинов) */
-  getGeometry: (node, icMap) => buildICGeometry(node.icId ? icMap?.[node.icId] : undefined),
+  getGeometry: (node, icMap) =>
+    buildICGeometry(
+      node.icId && icMap && Object.prototype.hasOwnProperty.call(icMap, node.icId)
+        ? icMap[node.icId]
+        : undefined
+    ),
 
   /* 3. ЛОГИКА: запустить внутреннюю схему и снять значения с выходов */
   evaluate: (node, inputs, state, ctx) => {
-    const def = node.icId ? ctx.icMap[node.icId] : undefined;
+    const def =
+      node.icId && Object.prototype.hasOwnProperty.call(ctx.icMap, node.icId)
+        ? ctx.icMap[node.icId]
+        : undefined;
     if (!def || ctx.depth >= MAX_IC_DEPTH) {
       return {}; // определения нет или слишком глубокая вложенность
     }
@@ -108,8 +127,13 @@ export const customIcDef: ComponentDefinition = {
     const subResult = ctx.simulateSubgraph(
       { nodes: subNodes, wires: def.graph.wires },
       prevSub?.pinOutputs,
-      ctx.depth + 1
+      ctx.depth + 1,
+      ctx.isColdStart
     );
+
+    if (subResult.oscillating) {
+      ctx.reportOscillation?.();
+    }
 
     // 4) Запомнить внутренние состояния для следующего такта
     state.subcircuit = {
@@ -129,36 +153,50 @@ export const customIcDef: ComponentDefinition = {
     return outputs;
   },
 
-  /* 4. РЕНДЕР: корпус с цветным заголовком; двойной клик — просмотр схемы */
-  RenderBody: ({ node, pins, selected, icMap, onInspectIC }) => {
-    const def = node.icId ? icMap[node.icId] : undefined;
+  /* 4. РЕНДЕР: аккуратный корпус микросхемы; двойной клик — просмотр схемы */
+  RenderBody: ({ node, pinValues, pins, selected, icMap, onInspectIC }) => {
+    const def =
+      node.icId && Object.prototype.hasOwnProperty.call(icMap, node.icId)
+        ? icMap[node.icId]
+        : undefined;
     const accent = def?.color || '#0ea5e9';
     return (
       <div
         className="node-card ic-card"
-        style={{ borderColor: selected ? '#38bdf8' : accent }}
+        style={
+          {
+            '--ic-accent': accent,
+            borderColor: selected ? '#38bdf8' : undefined,
+          } as CSSProperties
+        }
         onDoubleClick={(e) => {
           e.stopPropagation();
           if (node.icId && onInspectIC) onInspectIC(node.icId);
         }}
       >
-        <div className="ic-header" style={{ background: accent }}>
-          <span className="ic-notch" />
-          <span className="ic-short">{def?.shortName || 'IC'}</span>
-        </div>
-        {pins.map((p) => (
-          <span
-            key={p.id}
-            className={`internal-pin-lbl ${p.direction}`}
-            style={{
-              top: p.y - 7,
-              left: p.direction === 'input' ? 9 : undefined,
-              right: p.direction === 'output' ? 9 : undefined,
-            }}
-          >
-            {p.label}
+        <div className="ic-header">
+          <span className="ic-title-group">
+            <span className="ic-dot" />
+            <span className="ic-short">{def?.shortName || 'IC'}</span>
           </span>
-        ))}
+          <span className="ic-chip-tag">IC</span>
+        </div>
+        {pins.map((p) => {
+          const isHigh = Boolean(pinValues[p.id]);
+          return (
+            <span
+              key={p.id}
+              className={`ic-pin-lbl ${p.direction} ${isHigh ? 'is-high' : ''}`}
+              style={{
+                top: p.y,
+                left: p.direction === 'input' ? 11 : undefined,
+                right: p.direction === 'output' ? 11 : undefined,
+              }}
+            >
+              {p.label}
+            </span>
+          );
+        })}
       </div>
     );
   },

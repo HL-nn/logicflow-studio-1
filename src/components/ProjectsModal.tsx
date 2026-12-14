@@ -121,7 +121,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 <div className="empty-analysis-box">
                   <p>
                     У вас пока нет отдельных сохранённых копий схем (текущий холст
-                    автоматически сохраняется в `localStorage` при каждом изменении).
+                    автоматически сохраняется в localStorage при каждом изменении).
                   </p>
                 </div>
               ) : (
